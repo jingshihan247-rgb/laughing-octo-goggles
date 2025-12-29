@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, initial-scale=1.0">
+  <title>Fireworks Show</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0;
+      background: #000; /* Night sky background */
+      overflow: hidden; /* no scrollbars */
+      touch-action: none; /* allow touch without scrolling */
+    }
+    canvas {
+      display: block; /* remove default inline gap */
+    }
+    #controls {
+      position: absolute;
+      top: 10px; left: 10px;
+      z-index: 999; /* on top of canvas */
+      font-family: sans-serif;
+    }
+    #controls button {
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      border: 1px solid #888;
+      border-radius: 4px;
+      padding: 5px 10px;
+      margin-right: 5px;
+      cursor: pointer;
+    }
+    #controls button:hover {
+      background: rgba(255,255,255,0.25);
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-screen canvas for fireworks -->
+  <canvas id="fireworksCanvas"></canvas>
+  <!-- UI controls: Auto toggle and Capture -->
+  <div id="controls">
+    <button id="autoToggleBtn">Auto: On</button>
+    <button id="captureBtn">Capture</button>
+  </div>
+
+  <script>
+  // Get canvas and context
+  const canvas = document.getElementById('fireworksCanvas');
+  const ctx = canvas.getContext('2d');
+  // Manage device pixel ratio for high-res rendering (especially on Retina iPad)
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    // Reset context scale for correct drawing units
+    ctx.scale(dpr, dpr);
+    // Update horizon for reflection (mid of visible canvas)
+    horizonY = canvas.height / dpr * 0.5;
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas(); // set initial size
+
+  // Simulation parameters
+  const gravity = 0.03;              // small gravity acceleration (px/frame^2)
+  const fadeOverlayAlpha = 0.10;     // opacity of the fading overlay (0.1 for longer trails)
+  const maxFireworks = 4;            // max concurrent fireworks to avoid crowding
+  let horizonY = canvas.height/2;    // horizon line Y for reflection (updated on resize)
+  const reflectionEnabled = true;    // toggle reflection effect (water mirror)
+
+  // Firework and particle definitions
+  class Particle {
+    constructor(x, y, vx, vy, radius, baseAlpha, lifeSpan) {
+      this.x = x;
+      this.y = y;
+      this.vx = vx;
+      this.vy = vy;
+      this.radius = radius;
+      this.baseAlpha = baseAlpha;   // initial opacity factor (1 for core, <1 for micro)
+      this.age = 0;
+      this.lifeSpan = lifeSpan;
+    }
+  }
+
+  class Firework {
+    constructor(x, y, color) {
+      this.x = x;
+      this.y = y;
+      this.color = color;
+      this.particles = [];
+      this.flashAlpha = 1.0;    // initial flash brightness
+    }
+  }
+
+  const fireworks = [];  // active fireworks array
+
+  // Utility functions for random numbers
+  function rand(min, max) {
+    return Math.random() * (max - min) + min;
+  }
+  function randInt(min, max) {
+    return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  // Create a new firework explosion at (x,y)
+  function createFirework(x, y) {
+    const firework = new Firework(x, y, randomColor());
+    // Determine number of core clusters for this explosion
+    const clusterCount = randInt(8, 12);  // number of bright core particles
+    for (let i = 0; i < clusterCount; i++) {
+      // Choose a random direction for this core (uniform in 2D circle)
+      const angle = Math.random() * 2 * Math.PI;
+      const speed = rand(2.0, 4.0);  // random speed magnitude (px/frame)
+      const vx = Math.cos(angle) * speed;
+      const vy = Math.sin(angle) * speed;
+      // Core particle properties
+      const coreRadius = 2;            // core spark visual radius (px)
+      const coreLife = randInt(100, 150);  // core lifespan (frames)
+      // Create core particle
+      firework.particles.push(new Particle(x, y, vx, vy, coreRadius, 1.0, coreLife));
+      // Generate micro-particles around this core's direction
+      const microCount = randInt(5, 9);   // number of micro particles around this core
+      for (let m = 0; m < microCount; m++) {
+        // Micro particles have velocities near the core's direction with some variation
+        const angleOffset = (Math.random() - 0.5) * (Math.PI / 6); // small random offset
+        const speedFactor = rand(0.5, 0.9);    // micro speed relative to core
+        const mvx = Math.cos(angle + angleOffset) * speed * speedFactor;
+        const mvy = Math.sin(angle + angleOffset) * speed * speedFactor;
+        const microRadius = 1;               // micro spark radius (px)
+        const microLife = Math.round(coreLife * rand(0.5, 0.8)); // shorter life
+        firework.particles.push(new Particle(x, y, mvx, mvy, microRadius, 0.8, microLife));
+      }
+    }
+    return firework;
+  }
+
+  // Helper to generate a bright random color for fireworks
+  function randomColor() {
+    // Choose a random hue with high saturation and brightness
+    const hue = Math.floor(Math.random() * 360);
+    // Use HSL to ensure vibrant colors
+    return `hsl(${hue}, 100%, 60%)`;
+  }
+
+  // Launch a firework at a random position (within safe bounds of the canvas)
+  function launchRandomFirework() {
+    if (fireworks.length >= maxFireworks) return; // avoid too many at once
+    const marginX = canvas.width / window.devicePixelRatio * 0.05;
+    const marginYTop = canvas.height / window.devicePixelRatio * 0.10;
+    const marginYBottom = canvas.height / window.devicePixelRatio * 0.05;
+    const fx = rand(marginX, canvas.width / window.devicePixelRatio - marginX);
+    const fy = rand(marginYTop, horizonY - marginYBottom);
+    fireworks.push( createFirework(fx, fy) );
+  }
+
+  // Animation loop: update and render all fireworks
+  function animate() {
+    requestAnimationFrame(animate);
+    // Fade the previous frame slightly (creates trails)
+    ctx.fillStyle = `rgba(0, 0, 0, ${fadeOverlayAlpha})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Draw each firework
+    fireworks.forEach((fw, fIndex) => {
+      // Draw initial explosion flash (bright central flash) if still visible
+      if (fw.flashAlpha > 0) {
+        ctx.beginPath();
+        ctx.fillStyle = '#FFFFFF';  // white flash
+        ctx.globalAlpha = fw.flashAlpha;
+        ctx.arc(fw.x, fw.y, 6, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+        // Fade out the flash quickly
+        fw.flashAlpha *= 0.85;
+        if (fw.flashAlpha < 0.05) fw.flashAlpha = 0;
+      }
+      // Set fill style for this firework's particles
+      ctx.fillStyle = fw.color;
+      // Update and draw each particle
+      for (let pIndex = fw.particles.length - 1; pIndex >= 0; pIndex--) {
+        const p = fw.particles[pIndex];
+        // Update particle physics
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += gravity;  // gravity pulls downward
+        p.age++;
+        // Remove particle if lifespan ended
+        if (p.age > p.lifeSpan) {
+          fw.particles.splice(pIndex, 1);
+          continue;
+        }
+        // If particle goes out of bounds (off screen or below horizon), remove it
+        if (p.x < 0 || p.x > canvas.width / window.devicePixelRatio ||
+            p.y < 0 || p.y > horizonY) {
+          fw.particles.splice(pIndex, 1);
+          continue;
+        }
+        // Compute current fade factor (1 at birth to 0 at death)
+        const lifeRatio = (p.lifeSpan - p.age) / p.lifeSpan;
+        const currentAlpha = p.baseAlpha * lifeRatio;
+        const currentRadius = p.radius * lifeRatio;
+        // Draw the particle (core or micro)
+        ctx.globalAlpha = currentAlpha;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, currentRadius, 0, 2 * Math.PI);
+        ctx.fill();
+        // If reflection enabled, draw mirrored particle below horizon
+        if (reflectionEnabled) {
+          const ry = 2 * horizonY - p.y;
+          if (ry < canvas.height / window.devicePixelRatio) {
+            ctx.globalAlpha = currentAlpha * 0.5; // dimmer reflection
+            ctx.beginPath();
+            ctx.arc(p.x, ry, currentRadius, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }
+        // Reset alpha for next draw
+        ctx.globalAlpha = 1.0;
+      }
+      // If this firework has no remaining particles and no flash, remove it
+      if (fw.particles.length === 0 && fw.flashAlpha === 0) {
+        fireworks.splice(fIndex, 1);
+      }
+    });
+  }
+
+  // Start the animation loop
+  requestAnimationFrame(animate);
+
+  // Auto-launch control
+  let autoInterval = null;
+  let autoOn = true;
+  function startAuto() {
+    if (autoInterval) return;
+    autoInterval = setInterval(() => {
+      launchRandomFirework();
+    }, 1200); // launch every 1.2 seconds (approximately)
+  }
+  function stopAuto() {
+    clearInterval(autoInterval);
+    autoInterval = null;
+  }
+  // Start auto show by default
+  startAuto();
+
+  // Toggle auto-play on button click
+  const autoBtn = document.getElementById('autoToggleBtn');
+  autoBtn.addEventListener('click', () => {
+    autoOn = !autoOn;
+    if (autoOn) {
+      startAuto();
+      autoBtn.textContent = 'Auto: On';
+    } else {
+      stopAuto();
+      autoBtn.textContent = 'Auto: Off';
+    }
+  });
+
+  // Launch a firework on canvas click/tap
+  canvas.addEventListener('pointerdown', (e) => {
+    // Get click coordinates relative to canvas
+    const rect = canvas.getBoundingClientRect();
+    // Use clientX/Y and adjust for canvas scale
+    const clickX = (e.clientX - rect.left);
+    const clickY = (e.clientY - rect.top);
+    // Determine spawn position with safety margins
+    const marginX = canvas.width / window.devicePixelRatio * 0.05;
+    const marginYTop = canvas.height / window.devicePixelRatio * 0.10;
+    const marginYBottom = canvas.height / window.devicePixelRatio * 0.05;
+    let fx = clickX;
+    let fy = clickY;
+    // Clamp position to ensure entire explosion stays on screen
+    if (fx < marginX) fx = marginX;
+    if (fx > canvas.width / window.devicePixelRatio - marginX) fx = canvas.width / window.devicePixelRatio - marginX;
+    if (fy < marginYTop) fy = marginYTop;
+    if (fy > horizonY - marginYBottom) fy = horizonY - marginYBottom;
+    // Launch if not exceeding max allowed at once
+    if (fireworks.length < maxFireworks) {
+      fireworks.push( createFirework(fx, fy) );
+    }
+  });
+
+  // Capture canvas to PNG on button click
+  const captureBtn = document.getElementById('captureBtn');
+  captureBtn.addEventListener('click', () => {
+    // Generate image data URL (PNG format)
+    const dataURL = canvas.toDataURL('image/png');
+    // Create a temporary download link and click it
+    const link = document.createElement('a');
+    link.download = 'fireworks.png';
+    link.href = dataURL;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    // Note: On some mobile browsers, the image may open in a new tab if direct download is not supported.
+  });
+  </script>
+</body>
+</html>
